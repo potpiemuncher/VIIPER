@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	requiredUSBIPVersion = "0.9.7.7"
+	requiredUSBIPVersion = "0.9.8.0"
 	usbipProbeTimeout    = 10 * time.Second
 )
 

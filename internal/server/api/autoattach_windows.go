@@ -57,12 +57,17 @@ const (
 )
 
 // PLUGIN_HARDWARE structure from usbip-win2
+// Layout matches usbip-win2 0.9.8.0 include/usbip/vhci.h:
+// struct plugin_hardware : base, imported_device_location { char serial[16]; bool wsk_events; }
+// The driver rejects the request unless Size == sizeof(plugin_hardware) (1116 bytes).
 type attachIOCTL struct {
 	Size       uint32
 	PortOutput int32
 	BusID      [32]byte
 	Service    [niMaxServ]byte
 	Host       [niMaxHost]byte
+	Serial     [16]byte
+	WskEvents  bool
 }
 
 const (
@@ -76,7 +81,7 @@ const (
 func attachLocalhostClientImpl(ctx context.Context, deviceExportMeta *usbip.ExportMeta, usbipServerPort uint16, useNativeIOCTL bool, logger *slog.Logger) (AutoAttachResult, error) {
 	if useNativeIOCTL {
 		// Never hide a native ABI mismatch behind usbip.exe. A mismatch means
-		// the pinned 0.9.7.7 userspace and loaded driver are not a valid pair and must
+		// the pinned 0.9.8.0 userspace and loaded driver are not a valid pair and must
 		// be repaired/rebooted before VIIPER creates devices.
 		return attachViaIOCTL(ctx, deviceExportMeta, usbipServerPort, logger)
 	}
@@ -137,7 +142,7 @@ func attachViaIOCTL(_ context.Context, deviceExportMeta *usbip.ExportMeta, usbip
 	port, bytesReturned, err := submitAttachIOCTL(handle,
 		unsafe.Pointer(&ioctlData), ioctlData.Size, &ioctlData.PortOutput)
 	if err != nil {
-		return AutoAttachResult{}, fmt.Errorf("IOControl: usbip-win2 0.9.7.7 native attach failed (repair or reboot USBIP; no command fallback was attempted): %w", err)
+		return AutoAttachResult{}, fmt.Errorf("IOControl: usbip-win2 0.9.8.0 native attach failed (repair or reboot USBIP; no command fallback was attempted): %w", err)
 	}
 
 	logger.Debug("IOCTL completed", "bytesReturned", bytesReturned, "portOutput", port)

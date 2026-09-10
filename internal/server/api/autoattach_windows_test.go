@@ -10,8 +10,8 @@ import (
 )
 
 func TestUsbipAttachABISizes(t *testing.T) {
-	require.Equal(t, uintptr(1100), unsafe.Sizeof(attachIOCTL{}),
-		"usbip-win2 0.9.7.7 plugin_hardware ABI changed")
+	require.Equal(t, uintptr(1116), unsafe.Sizeof(attachIOCTL{}),
+		"usbip-win2 0.9.8.0 plugin_hardware ABI changed")
 }
 
 func TestNativeAutoAttachResultCarriesExactPort(t *testing.T) {
