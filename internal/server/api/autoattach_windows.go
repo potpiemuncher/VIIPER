@@ -59,15 +59,20 @@ const (
 // PLUGIN_HARDWARE structure from usbip-win2
 // Layout matches usbip-win2 0.9.8.0 include/usbip/vhci.h:
 // struct plugin_hardware : base, imported_device_location { char serial[16]; bool wsk_events; }
-// The driver rejects the request unless Size == sizeof(plugin_hardware) (1116 bytes).
+// MSVC pads each base subobject to its own sizeof: imported_device_location is
+// 1093 bytes of members padded to 1096, so serial starts at offset 1100 and the
+// whole struct is 1120 bytes. The driver requires the input length to be
+// exactly sizeof(plugin_hardware) and Size to equal it.
 type attachIOCTL struct {
 	Size       uint32
 	PortOutput int32
 	BusID      [32]byte
 	Service    [niMaxServ]byte
 	Host       [niMaxHost]byte
+	_          [3]byte // tail padding of imported_device_location
 	Serial     [16]byte
 	WskEvents  bool
+	_          [3]byte // tail padding of plugin_hardware
 }
 
 const (

@@ -10,7 +10,7 @@ import (
 )
 
 func TestUsbipAttachABISizes(t *testing.T) {
-	require.Equal(t, uintptr(1116), unsafe.Sizeof(attachIOCTL{}),
+	require.Equal(t, uintptr(1120), unsafe.Sizeof(attachIOCTL{}),
 		"usbip-win2 0.9.8.0 plugin_hardware ABI changed")
 }
 
