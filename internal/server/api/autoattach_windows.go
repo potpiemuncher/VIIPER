@@ -56,6 +56,12 @@ const (
 	niMaxServ = 32
 )
 
+// attachHost is the address the driver connects back to. It is the IPv4
+// loopback address, not the name "localhost": Windows resolves that name to
+// ::1 first, and when the USB-IP server listens on 127.0.0.1 only, each attach
+// waited about two seconds for the refused ::1 connection before trying IPv4.
+const attachHost = "127.0.0.1"
+
 // PLUGIN_HARDWARE structure from usbip-win2
 // Layout matches usbip-win2 0.9.8.0 include/usbip/vhci.h:
 // struct plugin_hardware : base, imported_device_location { char serial[16]; bool wsk_events; }
@@ -140,10 +146,7 @@ func attachViaIOCTL(_ context.Context, deviceExportMeta *usbip.ExportMeta, usbip
 
 	logger.Debug("Opened device handle")
 
-	ioctlData := attachIOCTL{Size: uint32(unsafe.Sizeof(attachIOCTL{}))}
-	copy(ioctlData.BusID[:], busID)
-	copy(ioctlData.Service[:], service)
-	copy(ioctlData.Host[:], "localhost")
+	ioctlData := newAttachIOCTL(busID, service)
 	port, bytesReturned, err := submitAttachIOCTL(handle,
 		unsafe.Pointer(&ioctlData), ioctlData.Size, &ioctlData.PortOutput)
 	if err != nil {
@@ -164,6 +167,14 @@ func attachViaIOCTL(_ context.Context, deviceExportMeta *usbip.ExportMeta, usbip
 	return AutoAttachResult{
 		USBIPPort: port,
 	}, nil
+}
+
+func newAttachIOCTL(busID, service string) attachIOCTL {
+	data := attachIOCTL{Size: uint32(unsafe.Sizeof(attachIOCTL{}))}
+	copy(data.BusID[:], busID)
+	copy(data.Service[:], service)
+	copy(data.Host[:], attachHost)
+	return data
 }
 
 func submitAttachIOCTL(handle windows.Handle, data unsafe.Pointer, size uint32,
@@ -195,7 +206,7 @@ func attachViaCommand(ctx context.Context, deviceExportMeta *usbip.ExportMeta, u
 		"--tcp-port",
 		strconv.FormatUint(uint64(usbipServerPort), 10),
 		"attach",
-		"-r", "localhost",
+		"-r", attachHost,
 		"-b", fmt.Sprintf("%d-%d", deviceExportMeta.BusID, deviceExportMeta.DevID),
 	)
 	output, err := cmd.CombinedOutput()
