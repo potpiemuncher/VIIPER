@@ -103,9 +103,15 @@ jobs:
                   $notes = @"
                   Windows x64 VIIPER backend built for **Thrum** (https://github.com/potpiemuncher/Thrum).
 
-                  This is hbashton/VIIPER ``v0.1.2`` plus the commits on this branch that let it run on
-                  **usbip-win2 0.9.8.0**: the startup prerequisite accepts 0.9.8.0, and the native attach
-                  IOCTL uses that release's 1120-byte ``plugin_hardware`` layout. Nothing else differs.
+                  This is hbashton/VIIPER ``v0.1.2`` plus the commits on this branch, which change two things:
+
+                  - It runs on **usbip-win2 0.9.8.0**: the startup prerequisite accepts 0.9.8.0, and the
+                  native attach IOCTL uses that release's 1120-byte ``plugin_hardware`` layout.
+                  - It attaches to ``127.0.0.1`` instead of the name ``localhost``. Windows tries ``::1`` first
+                  for that name, so with the server listening on 127.0.0.1 only, each virtual controller
+                  took about two seconds to attach. It now takes a few milliseconds.
+
+                  The device emulation and the framed audio/haptics protocol are those of ``v0.1.2``.
 
                   It is **not** an upstream release and is not supported by the VIIPER maintainers.
                   It requires usbip-win2 **0.9.8.0** exactly and will refuse to start on 0.9.7.x.
