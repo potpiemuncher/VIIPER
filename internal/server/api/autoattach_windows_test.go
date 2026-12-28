@@ -32,6 +32,24 @@ func TestNativeAttachNamesTheIPv4LoopbackAddress(t *testing.T) {
 	require.Equal(t, uint32(1120), data.Size)
 }
 
+// The driver matches its pending attach attempts by host, service and bus ID.
+// Earlier builds attached to "localhost", so an attach to another host leaves
+// their attempts running, and each device they name is imported twice.
+func TestAttachEndsTheAttemptsOfBuildsThatUsedLocalhost(t *testing.T) {
+	require.Equal(t, uintptr(1104), unsafe.Sizeof(stopAttachIOCTL{}),
+		"usbip-win2 0.9.8.0 stop_attach_attempts ABI changed")
+	require.Equal(t, uintptr(1100), unsafe.Offsetof(stopAttachIOCTL{}.Count))
+	require.Equal(t, uint32(0x22E014), uint32(ioctlStopAttach))
+
+	stop := newStopFormerAttachIOCTL("1-1", "3241")
+	attach := newAttachIOCTL("1-1", "3241")
+	require.Equal(t, uint32(1104), stop.Size)
+	require.Equal(t, "localhost", windows.ByteSliceToString(stop.Host[:]))
+	require.NotEqual(t, attach.Host, stop.Host)
+	require.Equal(t, attach.BusID, stop.BusID)
+	require.Equal(t, attach.Service, stop.Service)
+}
+
 func TestNativeAutoAttachResultCarriesExactPort(t *testing.T) {
 	got := AutoAttachResult{
 		USBIPPort: 7,

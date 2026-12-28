@@ -109,7 +109,9 @@ jobs:
                   native attach IOCTL uses that release's 1120-byte ``plugin_hardware`` layout.
                   - It attaches to ``127.0.0.1`` instead of the name ``localhost``. Windows tries ``::1`` first
                   for that name, so with the server listening on 127.0.0.1 only, each virtual controller
-                  took about two seconds to attach. It now takes a few milliseconds.
+                  took about two seconds to attach. It now takes a few milliseconds. Attach attempts that
+                  an earlier build left in the driver under ``localhost`` are ended first, so that they do
+                  not plug the same controller in twice.
 
                   The device emulation and the framed audio/haptics protocol are those of ``v0.1.2``.
 

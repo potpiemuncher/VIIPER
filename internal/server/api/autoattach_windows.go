@@ -62,6 +62,14 @@ const (
 // waited about two seconds for the refused ::1 connection before trying IPv4.
 const attachHost = "127.0.0.1"
 
+// formerAttachHost is what earlier builds passed instead of attachHost. When a
+// server goes away, the driver keeps trying to attach its devices again (first
+// after 30 seconds, up to 20 times). A successful attach ends those attempts
+// only for the same host, service and bus ID, so attempts left behind by an
+// earlier build have to be ended by name. Otherwise they import the new device
+// a second time.
+const formerAttachHost = "localhost"
+
 // PLUGIN_HARDWARE structure from usbip-win2
 // Layout matches usbip-win2 0.9.8.0 include/usbip/vhci.h:
 // struct plugin_hardware : base, imported_device_location { char serial[16]; bool wsk_events; }
@@ -81,12 +89,27 @@ type attachIOCTL struct {
 	_          [3]byte // tail padding of plugin_hardware
 }
 
+// STOP_ATTACH_ATTEMPTS structure from usbip-win2 0.9.8.0:
+// struct stop_attach_attempts : base, imported_device_location { int count; }
+// The base subobjects are padded as in attachIOCTL. The driver requires the
+// input length and Size to be exactly sizeof(stop_attach_attempts).
+type stopAttachIOCTL struct {
+	Size       uint32
+	PortOutput int32
+	BusID      [32]byte
+	Service    [niMaxServ]byte
+	Host       [niMaxHost]byte
+	_          [3]byte // tail padding of imported_device_location
+	Count      int32   // OUT, number of ended attempts
+}
+
 const (
 	fileDeviceUnknown   = 0x00000022
 	methodBuffered      = 0
 	fileReadData        = 0x0001
 	fileWriteData       = 0x0002
 	ioctlPluginHardware = (fileDeviceUnknown << 16) | ((fileReadData | fileWriteData) << 14) | (0x800 << 2) | methodBuffered
+	ioctlStopAttach     = (fileDeviceUnknown << 16) | ((fileReadData | fileWriteData) << 14) | (0x805 << 2) | methodBuffered
 )
 
 func attachLocalhostClientImpl(ctx context.Context, deviceExportMeta *usbip.ExportMeta, usbipServerPort uint16, useNativeIOCTL bool, logger *slog.Logger) (AutoAttachResult, error) {
@@ -146,6 +169,14 @@ func attachViaIOCTL(_ context.Context, deviceExportMeta *usbip.ExportMeta, usbip
 
 	logger.Debug("Opened device handle")
 
+	if ended, err := stopFormerAttachAttempts(handle, busID, service); err != nil {
+		logger.Warn("Could not end attach attempts of an earlier build",
+			"busID", busID, "host", formerAttachHost, "error", err)
+	} else if ended > 0 {
+		logger.Info("Ended attach attempts of an earlier build",
+			"busID", busID, "host", formerAttachHost, "count", ended)
+	}
+
 	ioctlData := newAttachIOCTL(busID, service)
 	port, bytesReturned, err := submitAttachIOCTL(handle,
 		unsafe.Pointer(&ioctlData), ioctlData.Size, &ioctlData.PortOutput)
@@ -175,6 +206,34 @@ func newAttachIOCTL(busID, service string) attachIOCTL {
 	copy(data.Service[:], service)
 	copy(data.Host[:], attachHost)
 	return data
+}
+
+func newStopFormerAttachIOCTL(busID, service string) stopAttachIOCTL {
+	data := stopAttachIOCTL{Size: uint32(unsafe.Sizeof(stopAttachIOCTL{}))}
+	copy(data.BusID[:], busID)
+	copy(data.Service[:], service)
+	copy(data.Host[:], formerAttachHost)
+	return data
+}
+
+func stopFormerAttachAttempts(handle windows.Handle, busID, service string) (int32, error) {
+	data := newStopFormerAttachIOCTL(busID, service)
+	var bytesReturned uint32
+	err := windows.DeviceIoControl(
+		handle,
+		ioctlStopAttach,
+		(*byte)(unsafe.Pointer(&data)),
+		data.Size,
+		(*byte)(unsafe.Pointer(&data)),
+		data.Size,
+		&bytesReturned,
+		nil,
+	)
+	if err == nil && bytesReturned != data.Size {
+		return 0, fmt.Errorf(
+			"usbip-win2 returned %d stop bytes; expected %d", bytesReturned, data.Size)
+	}
+	return data.Count, err
 }
 
 func submitAttachIOCTL(handle windows.Handle, data unsafe.Pointer, size uint32,
