@@ -30,16 +30,26 @@ on the connection-wide worker map lock used by diagnostics and lifecycle work.
 ## Clock and generation ownership
 
 An endpoint worker reserves every job against its absolute cursor when the job
-is admitted. Ordinary sub-interval lateness preserves that phase. Lateness of
-at least one complete interval re-anchors the current service opportunity to
-the current monotonic time and moves later reservations with it; expired slots
-are never replayed as a burst. Socket completion time never updates an endpoint
-cursor.
+is admitted. Ordinary sub-interval lateness preserves that phase. On interrupt
+IN and ISO IN, lateness of at least one complete interval re-anchors the current
+service opportunity to the current monotonic time and moves later reservations
+with it; expired slots are never replayed as a burst. Socket completion time
+never updates an endpoint cursor.
+
+ISO OUT keeps its planned clock for longer. The host takes its playback rate
+from these completions, so every re-anchor is audio the controller never gets.
+One interval is 1 ms while one URB holds 10 ms, and on a PC busy with a game a
+timer is often 1 to 10 ms late: with the one-interval rule the endpoint ran 4 to
+17% slow and the controller speaker kept running dry (measured 2026-12-31). An
+ISO-OUT worker with queued work therefore completes late URBs back to back until
+it is on its planned clock again. Past `isoOutCatchUpLimit` (50 ms) it
+re-anchors, which bounds the burst to what clients can queue. An idle ISO-OUT
+endpoint has nothing to catch up on and keeps the one-interval rule.
 
 The reusable timer's actual wake time is checked again before service. If the
-timer itself is delivered one full interval late, the worker re-anchors before
-selecting state and shifts later reservations. This prevents expired URBs from
-being replayed back-to-back after scheduler jitter.
+timer itself is delivered later than the endpoint's limit, the worker re-anchors
+before selecting state and shifts later reservations. This prevents expired URBs
+from being replayed back-to-back after scheduler jitter.
 
 Unlink removes a queued job, compacts later reservations, and reports
 `-ECONNRESET`. Once a response has claimed serialized send ownership, unlink

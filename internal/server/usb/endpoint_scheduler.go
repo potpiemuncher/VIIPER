@@ -18,6 +18,13 @@ const (
 	preallocatedIsoPacketCount = 32
 	errNoSpace                 = -28 // -ENOSPC
 	maximumTransferSize        = 16 * 1024 * 1024
+
+	// isoOutCatchUpLimit is how far an ISO-OUT worker may fall behind its
+	// absolute clock and still make the time up. The host derives its playback
+	// rate from these completions, so time given away here is audio the
+	// controller never receives. Clients queue as few as 8 blocks of 10 ms;
+	// the limit keeps a catch-up burst well inside that.
+	isoOutCatchUpLimit = 50 * time.Millisecond
 )
 
 type endpointWorkerKind uint8
@@ -191,6 +198,10 @@ type endpointWorker struct {
 	fail      func(error)
 	clock     endpointClock
 
+	// reanchorAfter is the lateness at which the worker gives up its planned
+	// clock and restarts it at the current time.
+	reanchorAfter time.Duration
+
 	mu         sync.Mutex
 	slots      [endpointQueueCapacity]endpointJob
 	order      [endpointQueueCapacity]int
@@ -292,6 +303,10 @@ func newEndpointWorkerWithClock(
 		wake:       make(chan struct{}, 1),
 		done:       make(chan struct{}),
 	}
+	w.reanchorAfter = interval
+	if kind == isoOutWorker {
+		w.reanchorAfter = max(interval, isoOutCatchUpLimit)
+	}
 	for i := range w.free {
 		w.free[i] = len(w.free) - 1 - i
 	}
@@ -384,7 +399,12 @@ func (w *endpointWorker) enqueueWithGeneration(
 	}
 	job.duration = duration
 	start := w.cursor
-	if start.IsZero() || (w.interval > 0 && now.Sub(start) >= w.interval) {
+	reanchorAfter := w.reanchorAfter
+	if w.inFlight < 0 && w.orderCount == 0 {
+		// An idle endpoint has nothing to catch up on: its next job starts now.
+		reanchorAfter = w.interval
+	}
+	if start.IsZero() || now.Sub(start) >= reanchorAfter {
 		start = now
 	}
 	job.serviceAt = start
@@ -518,7 +538,7 @@ func (w *endpointWorker) reflowQueueFromPositionLocked(
 	anchor time.Time,
 	now time.Time,
 ) {
-	if w.interval > 0 && now.Sub(anchor) >= w.interval {
+	if now.Sub(anchor) >= w.reanchorAfter {
 		anchor = now
 	}
 	for i := position; i < w.orderCount; i++ {
@@ -602,8 +622,9 @@ func (w *endpointWorker) beginSideEffect(idx int) bool {
 
 // phaseDeadline returns the absolute service deadline for a job phase. A
 // phase is one interrupt opportunity, one ISO packet slot, or the ISO URB's
-// completion boundary. Ordinary sub-interval jitter keeps the planned clock;
-// lateness of a complete interval re-anchors this and all later reservations.
+// completion boundary. Lateness below reanchorAfter keeps the planned clock;
+// anything more re-anchors this and all later reservations. That limit is one
+// interval, except for ISO OUT, which first catches up to isoOutCatchUpLimit.
 func (w *endpointWorker) phaseDeadline(idx, phase int, now time.Time) (time.Time, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -618,7 +639,7 @@ func (w *endpointWorker) phaseDeadline(idx, phase int, now time.Time) (time.Time
 	if lateness := now.Sub(deadline); lateness > 0 {
 		w.telemetry.lateness.record(lateness)
 	}
-	if w.interval > 0 && now.Sub(deadline) >= w.interval {
+	if now.Sub(deadline) >= w.reanchorAfter {
 		shift := now.Sub(deadline)
 		job.serviceAt = job.serviceAt.Add(shift)
 		job.serviceEnd = job.serviceEnd.Add(shift)
@@ -654,8 +675,8 @@ func (w *endpointWorker) waitForPhase(timer *time.Timer, idx, phase int) bool {
 			continue
 		case endpointWaitDeadline:
 			// Timer delivery itself may be delayed by scheduler jitter. Re-evaluate
-			// against the actual wake time so a delay of one complete interval
-			// re-anchors later reservations instead of replaying an expired slot.
+			// against the actual wake time so a delay past reanchorAfter moves
+			// later reservations instead of replaying expired slots.
 			wokeAt := w.clock.Now()
 			adjusted, active := w.phaseDeadline(idx, phase, wokeAt)
 			if !active {

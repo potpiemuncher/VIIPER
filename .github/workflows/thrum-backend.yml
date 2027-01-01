@@ -56,7 +56,7 @@ jobs:
               env:
                   CGO_ENABLED: 0
               run: |
-                  go test ./internal/cmd/ ./internal/server/api/
+                  go test ./internal/cmd/ ./internal/server/api/ ./internal/server/usb/
 
             - name: Build
               env:
@@ -103,7 +103,7 @@ jobs:
                   $notes = @"
                   Windows x64 VIIPER backend built for **Thrum** (https://github.com/potpiemuncher/Thrum).
 
-                  This is hbashton/VIIPER ``v0.1.2`` plus the commits on this branch, which change two things:
+                  This is hbashton/VIIPER ``v0.1.2`` plus the commits on this branch, which change three things:
 
                   - It runs on **usbip-win2 0.9.8.0**: the startup prerequisite accepts 0.9.8.0, and the
                   native attach IOCTL uses that release's 1120-byte ``plugin_hardware`` layout.
@@ -112,6 +112,9 @@ jobs:
                   took about two seconds to attach. It now takes a few milliseconds. Attach attempts that
                   an earlier build left in the driver under ``localhost`` are ended first, so that they do
                   not plug the same controller in twice.
+                  - Sound and haptics for the controller keep their speed while the PC is busy. A wake-up
+                  that was 1 ms late used to slow the audio stream down for good, so the controller's
+                  speaker got gaps during games. The backend now makes up as much as 50 ms.
 
                   The device emulation and the framed audio/haptics protocol are those of ``v0.1.2``.
 

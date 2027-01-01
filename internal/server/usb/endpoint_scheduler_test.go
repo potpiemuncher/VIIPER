@@ -517,6 +517,109 @@ func TestEndpointWorkerAbsoluteCursorAndLateReanchor(t *testing.T) {
 	w.mu.Unlock()
 }
 
+// newStoppedIsoOutWorker returns a worker whose goroutine has ended, so a test
+// can drive its clock and queue directly.
+func newStoppedIsoOutWorker() *endpointWorker {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	device := &schedulerTestDevice{desc: testCompositeDescriptor()}
+	w := newEndpointWorker(
+		ctx, device, 1, usbip.DirOut, isoOutWorker, time.Millisecond,
+		192, newResponseWriter(bytes.NewBuffer(nil), nil), func(error) {},
+	)
+	<-w.done
+	return w
+}
+
+func TestIsoOutKeepsItsClockUntilTheCatchUpLimit(t *testing.T) {
+	const urb = 10 * time.Millisecond
+	packets := make([]usbip.IsoPacketDescriptor, 10)
+	base := time.Unix(110, 0)
+	w := newStoppedIsoOutWorker()
+	for seq := uint32(1); seq <= 3; seq++ {
+		require.True(t, w.enqueue(seq, 0, nil, packets, base))
+	}
+	first := w.claimNext()
+	nextStart := func() time.Time {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.slots[w.order[w.orderHead]].serviceAt
+	}
+
+	late := base.Add(urb + isoOutCatchUpLimit - time.Microsecond)
+	deadline, active := w.phaseDeadline(first, len(packets), late)
+	require.True(t, active)
+	require.Equal(t, base.Add(urb), deadline)
+	require.Equal(t, base.Add(urb), nextStart(),
+		"time lost to a late wake-up must be made up, not taken from the audio")
+	require.Zero(t, w.telemetry.reanchored.Load())
+
+	late = base.Add(urb + isoOutCatchUpLimit)
+	deadline, active = w.phaseDeadline(first, len(packets), late)
+	require.True(t, active)
+	require.Equal(t, late, deadline)
+	require.Equal(t, late, nextStart(), "past the limit the clock restarts")
+	require.Equal(t, uint64(1), w.telemetry.reanchored.Load())
+}
+
+func TestIsoOutAdmissionCatchesUpOnlyWhileBusy(t *testing.T) {
+	const urb = 10 * time.Millisecond
+	packets := make([]usbip.IsoPacketDescriptor, 10)
+	base := time.Unix(120, 0)
+	late := base.Add(urb + 5*time.Millisecond)
+
+	w := newStoppedIsoOutWorker()
+	require.True(t, w.enqueue(1, 0, nil, packets, base))
+	first := w.claimNext()
+	require.True(t, w.enqueue(2, 0, nil, packets, late))
+	w.finishCurrent(first, true)
+	require.Equal(t, base.Add(urb), w.slots[w.claimNext()].serviceAt,
+		"a job that follows unfinished work continues its clock")
+
+	w = newStoppedIsoOutWorker()
+	require.True(t, w.enqueue(1, 0, nil, packets, base))
+	w.finishCurrent(w.claimNext(), true)
+	require.True(t, w.enqueue(2, 0, nil, packets, late))
+	require.Equal(t, late, w.slots[w.claimNext()].serviceAt,
+		"an idle endpoint must not start in the past")
+}
+
+// A game keeps every timer a few milliseconds late. The completions must still
+// average one URB per 10 ms, or the host plays the stream too slowly.
+func TestIsoOutKeepsRealTimeWhenEveryWakeIsLate(t *testing.T) {
+	const (
+		urb      = 10 * time.Millisecond
+		lateness = 3 * time.Millisecond
+		urbs     = 30
+	)
+	base := time.Unix(130, 0)
+	clock := newFakeEndpointClock(base)
+	device := &schedulerTestDevice{desc: testCompositeDescriptor()}
+	recorder := newRecordingWriter()
+	ctx, cancel := context.WithCancel(context.Background())
+	worker := newEndpointWorkerWithClock(
+		ctx, device, 1, usbip.DirOut, isoOutWorker, time.Millisecond,
+		192, newResponseWriter(recorder, nil), func(error) {}, clock,
+	)
+	defer func() {
+		cancel()
+		worker.signal()
+		<-worker.done
+	}()
+
+	packets := make([]usbip.IsoPacketDescriptor, 10)
+	for seq := uint32(1); seq <= urbs; seq++ {
+		require.True(t, worker.enqueue(seq, 0, nil, packets, base))
+	}
+	for done := 1; done <= urbs; done++ {
+		planned := base.Add(time.Duration(done) * urb)
+		clock.waitForDeadline(t, planned)
+		clock.set(planned.Add(lateness), true)
+		recorder.waitForWrites(t, done)
+	}
+	require.Zero(t, worker.telemetry.reanchored.Load())
+}
+
 func TestInterruptWorkerFakeClockServicesOneUrbPerAbsoluteOpportunity(t *testing.T) {
 	base := time.Unix(150, 0)
 	clock := newFakeEndpointClock(base)
